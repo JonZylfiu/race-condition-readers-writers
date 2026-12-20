@@ -13,6 +13,8 @@
 #define N_PARAZGJEDHUR     20000
 #define NUMRI_LEXUESVE     2
 
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "_Atomic int duhet te jete lock-free");
+
 typedef struct {
     volatile long llogaria_A;
     volatile long llogaria_B;
@@ -101,6 +103,12 @@ static void procesi_lexues(Banka *b, int id) {
     b->lexime_jokonsistente[id] = gabim;
 }
 
+static int prit(pid_t pid) {
+    int status;
+    if (waitpid(pid, &status, 0) < 0) { perror("waitpid"); return 0; }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
 static int ekzekuto(int sinkronizim, int n) {
     me_sinkronizim = sinkronizim;
 
@@ -151,10 +159,17 @@ static int ekzekuto(int sinkronizim, int n) {
     if (p2 < 0) { perror("fork"); exit(1); }
     if (p2 == 0) { procesi_shkrues(b, 2, 0, n); _exit(0); }
 
-    waitpid(p1, NULL, 0);
-    waitpid(p2, NULL, 0);
+    int femijet_ok = 1;
+    if (!prit(p1)) femijet_ok = 0;
+    if (!prit(p2)) femijet_ok = 0;
     atomic_store(&b->shkruesit_perfunduan, 1);
-    for (int r = 0; r < NUMRI_LEXUESVE; r++) waitpid(lexuesit[r], NULL, 0);
+    for (int r = 0; r < NUMRI_LEXUESVE; r++)
+        if (!prit(lexuesit[r])) femijet_ok = 0;
+
+    if (!femijet_ok) {
+        fprintf(stderr, "GABIM: nje proces femije nuk perfundoi normalisht\n");
+        exit(1);
+    }
 
     long A = b->llogaria_A, B = b->llogaria_B;
     printf("\n  Gjendja perfundimtare: A = %ld, B = %ld, A+B = %ld\n", A, B, A + B);
