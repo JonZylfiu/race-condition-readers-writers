@@ -14,6 +14,10 @@ Një bankë ka dy llogari, **A** dhe **B** (100 000 € secila), të ruajtura n�
 Meqë P1 dhe P2 bëjnë numër të barabartë transferesh në drejtime të kundërta,
 në fund duhet të kemi përsëri **A = 100 000, B = 100 000**.
 
+Race condition ndodh mes dy proceseve shkruese, **P1** dhe **P2**. Auditorët
+R1 dhe R2 janë lexuesit që e bëjnë problemin Lexues–Shkrues dhe e zbulojnë
+gjendjen e korruptuar.
+
 Çdo transfer është një seksion kritik i tipit *lexo → modifiko → shkruaj*:
 
 ```c
@@ -65,6 +69,31 @@ SHKRUESI:                       LEXUESI:
 Përdoren semaforë POSIX me emër (`sem_open`), që punojnë si në Linux ashtu edhe në macOS,
 dhe trashëgohen nga proceset fëmijë përmes `fork()`.
 
+### Vetitë e zgjidhjes
+
+* **Përjashtim i ndërsjellë:** `rw_mutex` lejon vetëm një shkrues në të njëjtën
+  kohë, kështu P1 dhe P2 nuk mund ta humbasin më njëri-tjetrit përditësimin.
+* **Pa deadlock:** shkruesi merr vetëm `rw_mutex`; lexuesi merr `mutex` dhe pastaj
+  `rw_mutex`. Askush nuk i merr në renditje të kundërt, prandaj nuk krijohet cikël pritjeje.
+* **Starvation i mundshëm i shkruesve:** varianti i parë u jep përparësi lexuesve.
+  Nëse lexuesit mbivendosen pa ndërprerje, shkruesit presin. Pushimi i shkurtër
+  `usleep(50)` i lexuesve e shmang këtë në praktikë.
+
+### Përfundimi i lexuesve
+
+Prindi pret P1 dhe P2 me `waitpid()`, pastaj vendos flamurin
+`shkruesit_perfunduan` dhe lexuesit ndalen. Flamuri ndahet mes proceseve,
+prandaj është `_Atomic int` (C11):
+
+```c
+atomic_init(&b->shkruesit_perfunduan, 0);            // inicializimi
+while (!atomic_load(&b->shkruesit_perfunduan)) {...} // lexuesit
+atomic_store(&b->shkruesit_perfunduan, 1);           // prindi
+```
+
+`volatile` vetëm e detyron kompajlerin ta rilexojë variablën; `_Atomic` garanton
+që leximi dhe shkrimi mes proceseve të jenë të sigurta.
+
 ## Kompilimi dhe ekzekutimi
 
 ```bash
@@ -83,7 +112,17 @@ make
 ./race_condition zgjidhje 20000  # vetëm zgjidhja Lexues–Shkrues
 ```
 
-Argumenti i dytë (opsional) është numri N i transfereve për secilin shkrues.
+```bash
+./race_condition race 100        # N i vogël: shpesh rezultati final del i saktë,
+                                 # por auditorët kapin gjendje të ndërmjetme
+```
+
+Argumenti i dytë (opsional) është numri N i transfereve për secilin shkrues
+(parazgjedhja: 20 000).
+
+Kompiloni me `make`. Programi kërkon C11 (për `_Atomic`) dhe `-pthread` (për
+semaforët). Mos përdorni `-std=c11` strikt, sepse atëherë `MAP_ANONYMOUS` dhe
+`usleep` nuk deklarohen.
 
 ## Shembull i rezultatit
 
@@ -102,3 +141,7 @@ Argumenti i dytë (opsional) është numri N i transfereve për secilin shkrues.
 
 Vlerat e sakta në versionin pa sinkronizim ndryshojnë nga një ekzekutim në
 tjetrin – kjo e tregon natyrën jo-deterministe të race condition.
+
+Me N të madh, pas përditësimit të parë të humbur `A + B` mbetet gabim
+përgjithmonë, prandaj pothuajse çdo lexim numërohet jokonsistent. Për të parë
+vetëm gjendjet e ndërmjetme, përdorni `./race_condition race 100`.

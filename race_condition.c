@@ -1,6 +1,6 @@
-#include <errno.h>
 #include <fcntl.h>
 #include <semaphore.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,7 +19,7 @@ typedef struct {
 
     int numri_lexuesve_aktive;
 
-    volatile int shkruesit_perfunduan;
+    _Atomic int shkruesit_perfunduan;
 
     long lexime_gjithsej[NUMRI_LEXUESVE];
     long lexime_jokonsistente[NUMRI_LEXUESVE];
@@ -86,7 +86,7 @@ static void procesi_shkrues(Banka *b, int id, int nga_A_ne_B, int n) {
 
 static void procesi_lexues(Banka *b, int id) {
     long gjithsej = 0, gabim = 0;
-    while (!b->shkruesit_perfunduan) {
+    while (!atomic_load(&b->shkruesit_perfunduan)) {
         lexuesi_hyn(b);
         long a = b->llogaria_A;
         vonese();
@@ -108,6 +108,7 @@ static int ekzekuto(int sinkronizim, int n) {
                     MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (b == MAP_FAILED) { perror("mmap"); exit(1); }
     memset((void *)b, 0, sizeof(Banka));
+    atomic_init(&b->shkruesit_perfunduan, 0);
     b->llogaria_A = BALANCA_FILLESTARE;
     b->llogaria_B = BALANCA_FILLESTARE;
 
@@ -152,7 +153,7 @@ static int ekzekuto(int sinkronizim, int n) {
 
     waitpid(p1, NULL, 0);
     waitpid(p2, NULL, 0);
-    b->shkruesit_perfunduan = 1;
+    atomic_store(&b->shkruesit_perfunduan, 1);
     for (int r = 0; r < NUMRI_LEXUESVE; r++) waitpid(lexuesit[r], NULL, 0);
 
     long A = b->llogaria_A, B = b->llogaria_B;
